@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Application.Persistence;
+using Domain.Rules;
 using Domain.Services;
 using Domain.Entities;
 
@@ -34,11 +35,36 @@ public sealed class ProjectReadModel(WpsmDbContext db)
         var taskIds = projects.SelectMany(p => p.DayOfTasks).Select(t => t.DayOfTaskId).ToList();
         var tasksWithPhoto = taskIds.Count == 0 ? [] : (await db.ExecutionPhotos.AsNoTracking()
             .Where(p => taskIds.Contains(p.DayOfTaskId)).Select(p => p.DayOfTaskId).Distinct().ToListAsync(cancellationToken)).ToHashSet();
+        // Active allocations per event (Tài nguyên card/tab and the project list badge); one grouped query, not one per event.
+        var allocationRows = await db.ResourceAllocations.AsNoTracking()
+            .Where(a => projectIds.Contains(a.ProjectId) && a.Status != ResourceAllocationPolicy.Released)
+            .Select(a => new
+            {
+                a.ProjectId,
+                a.Status,
+                PendingException = db.ExceptionRequests.Any(e => e.AllocationId == a.AllocationId && e.Status == ExceptionRequest.Pending)
+            }).ToListAsync(cancellationToken);
+        var allocationCounts = allocationRows.GroupBy(a => a.ProjectId).ToDictionary(g => g.Key, g => (
+            Count: g.Count(),
+            Pending: g.Count(a => a.Status == ResourceAllocationPolicy.PendingException
+                || (a.Status == ResourceAllocationPolicy.Reserved && a.PendingException))));
+        // An open settlement request freezes addons: the settlement amount/QR is already fixed, so no late addon confirmation.
+        var openSettlementProjects = await db.PaymentRequests.AsNoTracking()
+            .Where(r => r.ProjectId != null && projectIds.Contains(r.ProjectId.Value) && r.Kind == PaymentKinds.Settlement
+                && (r.Status == PaymentRequestStatus.Draft || r.Status == PaymentRequestStatus.Issued || r.Status == PaymentRequestStatus.AwaitingApproval))
+            .Select(r => r.ProjectId!.Value).Distinct().ToListAsync(cancellationToken);
+        var openSettlementSet = openSettlementProjects.ToHashSet();
         var today = VietnamTime.GetVietnamToday();
-        return projects.Select(x => Map(x, inForce, today, credentialByProject.GetValueOrDefault(x.ProjectId), tasksWithPhoto)).ToList();
+        return projects.Select(x =>
+        {
+            var counts = allocationCounts.GetValueOrDefault(x.ProjectId);
+            return Map(x, inForce, today, credentialByProject.GetValueOrDefault(x.ProjectId), tasksWithPhoto, counts.Count, counts.Pending,
+                openSettlementSet.Contains(x.ProjectId));
+        }).ToList();
     }
 
-    private static WeddingProjectView Map(WeddingProject x, EventPolicy inForce, DateOnly today, string? emailOutboxStatus, HashSet<int> tasksWithPhoto)
+    private static WeddingProjectView Map(WeddingProject x, EventPolicy inForce, DateOnly today, string? emailOutboxStatus, HashSet<int> tasksWithPhoto,
+        int resourceCount, int pendingResourceCount, bool hasOpenSettlementRequest)
     {
         var policy = EventTerms.PolicyOf(x.Terms, inForce);   // the policy this event was signed with
         var payments = x.Payments.OrderBy(p => p.PaymentType == PaymentKinds.Deposit ? 0 : 1)
@@ -71,7 +97,8 @@ public sealed class ProjectReadModel(WpsmDbContext db)
             SupplierDeadline = EventStageRules.SupplierDeadline(x.EventDate, policy),
             MinimumTotal = EventStageRules.MinimumTotal(x.BaseContractValue, policy),
             CanAdjust = EventStageRules.CanAdjust(x.Status, x.EventDate, today, policy),
-            CanAddAddon = EventStageRules.CanAddAddon(x.Status),
+            CanAddAddon = EventStageRules.CanAddAddon(x.Status) && !hasOpenSettlementRequest,
+            HasOpenSettlementRequest = hasOpenSettlementRequest,
             ConfirmedAddonTotal = confirmedAddons,
             Stages = EventStageRules.Timeline(x.Status, x.EventDate, DateOnly.FromDateTime(x.CreatedAt), today, policy),
             CustomerEmail = x.Customer.Email,
@@ -88,6 +115,8 @@ public sealed class ProjectReadModel(WpsmDbContext db)
             Beos = x.Beos.OrderByDescending(b => b.Version).Select(b => new ProjectModuleItem($"Phiếu điều phối v{b.Version}", b.Status, b.Notes)).ToList(),
             Complaints = x.Complaints.Select(c => new ProjectModuleItem(c.ComplaintCode, c.Status, c.Description)).ToList(),
             DayOfTasks = x.DayOfTasks.OrderBy(t => t.DeadlineTime).Select(t => new ProjectModuleItem(t.TaskName, t.Status, t.DeadlineTime.ToString("dd/MM/yyyy HH:mm"))).ToList(),
+            ResourceCount = resourceCount,
+            PendingResourceCount = pendingResourceCount,
             Terms = EventFlowSupport.TermsView(x, inForce),
             CredentialEmailStatus = credentialStatus
         };

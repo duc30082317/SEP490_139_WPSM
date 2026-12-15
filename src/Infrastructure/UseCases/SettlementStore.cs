@@ -4,6 +4,7 @@ using Application.UseCases.Settlement;
 using Domain.Entities;
 using Domain.Services;
 using Infrastructure.Files;
+using Infrastructure.Pdf;
 using Infrastructure.Persistence;
 using Infrastructure.Persistence.Repositories;
 
@@ -13,7 +14,7 @@ namespace Infrastructure.UseCases;
 public sealed class SettlementStore(WpsmDbContext db, IFileService files) : ISettlementStore
 {
     public Task<WeddingProject?> GetEventAsync(string projectCode, int userId, string role, CancellationToken cancellationToken = default) =>
-        ManagerPaymentRepository.ScopedProjects(db, projectCode, userId, role).FirstOrDefaultAsync(cancellationToken);
+        ManagerPaymentRepository.ScopedProjects(db, projectCode, userId, role).Include(p => p.AddonContracts).FirstOrDefaultAsync(cancellationToken);
 
     public Task<decimal> GetConfirmedAddonTotalAsync(int projectId, CancellationToken cancellationToken = default) =>
         EventFlowSupport.ConfirmedAddonTotalAsync(db, projectId, cancellationToken);
@@ -31,7 +32,7 @@ public sealed class SettlementDocuments(WpsmDbContext db, IFileService files) : 
     {
         var managerName = (await db.Users.FindAsync([managerId], cancellationToken))?.FullName ?? "Ban quản lý tiệc cưới";
         var money = await ManagerPaymentRepository.ComputeMoneyAsync(db, project, cancellationToken);
-        var pdf = ReceiptPdfGenerator.GenerateFinalSettlementReceiptPdf(ManagerPaymentRepository.BuildPdfModel(project, money, managerName, DateTime.UtcNow));
+        var pdf = SettlementReceiptPdf.Render(ManagerPaymentRepository.BuildPdfModel(project, money, managerName, DateTime.UtcNow));
         await files.StoreAsync(project.ProjectId, "SettlementReceipt", $"Bien_nhan_tat_toan_{project.ProjectCode}.pdf", pdf, managerId, cancellationToken);
     }
 
@@ -48,7 +49,7 @@ public sealed class SettlementDocuments(WpsmDbContext db, IFileService files) : 
             Payments = [.. model.Payments, (PaymentKinds.Label(PaymentKinds.Settlement), paidDate, method, amount, recorder)]
         };
         var file = await files.StoreAsync(project.ProjectId, "SettlementReceipt", $"Bien_nhan_tat_toan_{project.ProjectCode}.pdf",
-            ReceiptPdfGenerator.GenerateFinalSettlementReceiptPdf(model), recordedBy, cancellationToken);
+            SettlementReceiptPdf.Render(model), recordedBy, cancellationToken);
         return new StoredReceipt(file.StorageKey, file.OriginalName, file.ContentType);
     }
 }

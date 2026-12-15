@@ -51,6 +51,8 @@ coverage/
 *.snupkg
 **/[Pp]ackages/*
 !**/[Pp]ackages/build/
+!src/Client/src/pages/admin/Packages/
+!src/Client/src/pages/admin/Packages/**
 project.lock.json
 .nuget/
 
@@ -131,4 +133,6 @@ desktop.ini
 CLAUDE.md
 AGENT_WORKSPACE_BLUEPRINT*.md
 doc/
-docs/
+# NOTE: "docs/" was removed from here on 2026-12-09 — on this case-insensitive
+# filesystem (core.ignorecase=true) it also matched the tracked "Docs/" folder
+# (report/explain/issues), silently keeping ~60 required doc files out of git.

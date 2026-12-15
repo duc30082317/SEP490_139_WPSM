@@ -28,6 +28,7 @@ using Application.UseCases.Configuration;
 using Application.UseCases.Halls;
 using Application.UseCases.PostEvent;
 using Application.UseCases.Resources;
+using Application.UseCases.Suppliers;
 using Infrastructure.UseCases;
 using Infrastructure.Email;
 using Infrastructure.Files;
@@ -94,6 +95,11 @@ builder.Services.AddScoped<UpdateResourceAllocation>();
 builder.Services.AddScoped<ReleaseResourceAllocation>();
 builder.Services.AddScoped<RequestResourceException>();
 builder.Services.AddScoped<DecideExceptionRequest>();
+builder.Services.AddScoped<IResourceCatalogStore, ResourceCatalogStore>();
+builder.Services.AddScoped<AddResource>();
+builder.Services.AddScoped<UpdateResource>();
+builder.Services.AddScoped<SetResourceStatus>();
+builder.Services.AddScoped<ReportResourceIssue>();
 builder.Services.AddScoped<IPostEventStore, PostEventStore>();
 builder.Services.AddScoped<SubmitRatings>();
 builder.Services.AddScoped<FileComplaint>();
@@ -162,6 +168,12 @@ builder.Services.AddScoped<IPaymentReadRepository, PaymentReadRepository>();
 builder.Services.AddScoped<ListServiceCategories>();
 builder.Services.AddScoped<AddServiceCategory>();
 builder.Services.AddScoped<UpdateServiceCategory>();
+// Admin-configured rules that generate coordination tasks per service category (replaces CoordinationPlan's old hard-coded list).
+builder.Services.AddScoped<ICoordinationTaskRuleStore, CoordinationTaskRuleStore>();
+builder.Services.AddScoped<ListCoordinationTaskRules>();
+builder.Services.AddScoped<AddCoordinationTaskRule>();
+builder.Services.AddScoped<UpdateCoordinationTaskRule>();
+builder.Services.AddScoped<DeleteCoordinationTaskRule>();
 builder.Services.AddScoped<IAccountStore, AccountStore>();
 builder.Services.AddScoped<IAccountMessages, AccountMessages>();
 builder.Services.AddScoped<CreateStaffAccount>();
@@ -227,6 +239,16 @@ builder.Services.AddScoped<CancelAddonContract>();
 builder.Services.AddScoped<ConfirmAddonContract>();
 builder.Services.AddScoped<LockDueEvents>();
 builder.Services.AddScoped<ISupplierEvidenceRepository, SupplierEvidenceRepository>();
+builder.Services.AddScoped<Infrastructure.Persistence.Repositories.SupplierRepository>();
+builder.Services.AddScoped<ISupplierStore>(sp => sp.GetRequiredService<Infrastructure.Persistence.Repositories.SupplierRepository>());
+builder.Services.AddScoped<ISupplierRepository>(sp => sp.GetRequiredService<Infrastructure.Persistence.Repositories.SupplierRepository>());
+builder.Services.AddScoped<ISupplierPaymentRepository>(sp => sp.GetRequiredService<Infrastructure.Persistence.Repositories.SupplierRepository>());
+builder.Services.AddScoped<CreateSupplier>();
+builder.Services.AddScoped<EditSupplier>();
+builder.Services.AddScoped<SetSupplierStatus>();
+builder.Services.AddScoped<CreateSupplierPaymentDue>();
+builder.Services.AddScoped<PaySupplierPaymentCash>();
+builder.Services.AddScoped<PaySupplierPaymentBank>();
 builder.Services.AddScoped<IConfigurationRepository, ConfigurationRepository>();
 builder.Services.AddScoped<IAdminRepository, AdminRepository>();
 builder.Services.AddScoped<IAccountProfileRepository, AccountProfileRepository>();
@@ -386,6 +408,10 @@ builder.Services.AddRateLimiter(options =>
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = signInPermitLimit, Window = TimeSpan.FromMinutes(1) }));
 });
+builder.Services.AddResponseCompression(options =>
+{
+    options.EnableForHttps = true;
+});
 builder.Services.AddCors(options =>
 {
     options.AddDefaultPolicy(policy =>
@@ -513,10 +539,24 @@ app.Use(async (context, next) =>
         await context.Response.WriteAsJsonAsync(new { message = "Không kết nối được database. Kiểm tra kết nối Supabase (ConnectionStrings:WpsmDb)." });
     }
 });
+app.UseResponseCompression();
 app.UseHttpsRedirection();
 // Built React client (src/Client -> wwwroot) is served from the same origin as the API.
 app.UseDefaultFiles();
-app.UseStaticFiles();
+app.UseStaticFiles(new StaticFileOptions
+{
+    OnPrepareResponse = ctx =>
+    {
+        if (ctx.Context.Request.Path.StartsWithSegments("/assets"))
+        {
+            ctx.Context.Response.Headers.CacheControl = "public,max-age=31536000,immutable";
+        }
+        else if (ctx.File.Name.Equals("index.html", StringComparison.OrdinalIgnoreCase))
+        {
+            ctx.Context.Response.Headers.CacheControl = "no-cache";
+        }
+    }
+});
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseRateLimiter();

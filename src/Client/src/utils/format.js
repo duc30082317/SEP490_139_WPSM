@@ -52,10 +52,15 @@ export const countdownLabel = (value) => {
 };
 
 export const slotLabel = (slot) => (slot === "Evening" || slot === "Tối" ? "Tối" : "Trưa");
+// Slot name as stored on an allocation ("Lunch" / "Evening"); other names are kept as they are.
+export const slotText = (slot) => (slot === "Lunch" ? "Trưa" : slot === "Evening" ? "Tối" : slot || "—");
 
 // Four roles: Admin (system and accounts), Accountant (contracts and money), Manager (events), Customer.
 export const roleLabel = (role) =>
   ({ Admin: "Admin", Accountant: "Kế toán", Manager: "Quản lý vận hành", Customer: "Khách hàng", System: "Hệ thống" })[role] ?? role;
+
+const PAYMENT_METHODS = { Cash: "Tiền mặt", Bank: "Chuyển khoản" };
+export const paymentMethodLabel = (method) => (method ? (PAYMENT_METHODS[method] ?? method) : "—");
 
 export const initials = (name) =>
   (name || "WPSM").split(" ").filter(Boolean).slice(-2).map((w) => w[0]).join("").toUpperCase();

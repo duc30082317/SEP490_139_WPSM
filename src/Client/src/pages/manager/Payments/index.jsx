@@ -26,10 +26,11 @@ import StatusChip from "../../../components/StatusChip";
 import SettlementRequestCard from "./components/SettlementRequestCard";
 import CoordinationWarning from "./components/CoordinationWarning";
 import { useAsync } from "../../../hooks/useAsync";
+import { useProject } from "../../../hooks/useProject";
 import { projectService } from "../../../services/projectService";
 import { saveBlobAsFile } from "../../../services/paymentService";
 import { notify } from "../../../store/notifySlice";
-import { dateVi, money, signedMoney, errorMessage } from "../../../utils/format";
+import { dateVi, money, signedMoney, errorMessage, paymentMethodLabel } from "../../../utils/format";
 
 // M-13: Payments & Settlement (Manager)
 // Money of an event: contract after adjustments, confirmed addons, the deposit and the single settlement, the final invoice. The Manager
@@ -37,6 +38,7 @@ import { dateVi, money, signedMoney, errorMessage } from "../../../utils/format"
 export default function ManagerPayments() {
   const { projectCode } = useParams();
   const dispatch = useDispatch();
+  const { project } = useProject();
 
   const { data, loading, error, reload } = useAsync(
     () => projectService.getManagerPayments(projectCode),
@@ -49,7 +51,7 @@ export default function ManagerPayments() {
     try {
       setDownloadingType(paymentType);
       let blob;
-      if (paymentType === "FINAL" && data?.summary?.isSettled) {
+      if (paymentType === "Settlement" && data?.summary?.isSettled) {
         blob = await projectService.downloadSettlementReceipt(projectCode);
       } else {
         blob = await projectService.downloadPaymentReceipt(projectCode, paymentType);
@@ -103,7 +105,7 @@ export default function ManagerPayments() {
               <CoordinationWarning projectCode={projectCode} />
             )}
 
-            <SettlementRequestCard projectCode={projectCode} summary={summary} onChanged={reload} />
+            <SettlementRequestCard projectCode={projectCode} summary={summary} pendingAddons={project?.pendingAddons ?? 0} onChanged={reload} />
 
             {/* 1. Project Financial Summary */}
             <Box
@@ -238,7 +240,7 @@ export default function ManagerPayments() {
                           <TableCell>
                             <StatusChip kind="payment" status={m.status} />
                           </TableCell>
-                          <TableCell>{m.paymentMethod || "—"}</TableCell>
+                          <TableCell>{paymentMethodLabel(m.paymentMethod)}</TableCell>
                           <TableCell>{dateVi(m.paidDate)}</TableCell>
                           <TableCell>{m.recordedByName || "—"}</TableCell>
                           <TableCell align="center">
@@ -254,7 +256,7 @@ export default function ManagerPayments() {
                               </Button>
                             ) : (
                               <Typography variant="caption" color="text.secondary">
-                                {m.status === "Paid" ? "Chưa có file" : "Chưa phát hành"}
+                                {m.status === "Paid" ? "Chưa có file" : m.status === "Due" ? "Chưa thu tiền" : "Chưa phát hành"}
                               </Typography>
                             )}
                           </TableCell>
@@ -299,7 +301,7 @@ export default function ManagerPayments() {
                             <TableCell sx={{ fontWeight: 500 }}>{h.paymentType === "Deposit" ? "Tiền đặt cọc" : "Tất toán"}</TableCell>
                             <TableCell align="right" sx={{ fontWeight: 600 }}>{money(h.amount)}</TableCell>
                             <TableCell>{dateVi(h.paymentDate)}</TableCell>
-                            <TableCell>{h.method || "—"}</TableCell>
+                            <TableCell>{paymentMethodLabel(h.method)}</TableCell>
                             <TableCell><StatusChip kind="payment" status={h.status} /></TableCell>
                             <TableCell>{h.recordedByName || "—"}</TableCell>
                             <TableCell align="center">

@@ -9,8 +9,11 @@ using static API.Endpoints.EndpointHelpers;
 namespace API.Endpoints;
 
 public sealed record ReasonRequest(string? Reason);
-public sealed record AllocationRequest(int ResourceId, string ProjectCode, DateTime StartTime, DateTime EndTime, int Quantity, string? Note = null);
+public sealed record AllocationRequest(int ResourceId, string ProjectCode, int Quantity, string? Note = null);
 public sealed record CatalogStatusRequest(bool Active);
+public sealed record ResourceRequest(string? Name, string? Type, int TotalQuantity);
+public sealed record ResourceStatusRequest(string Status, string? Note);
+public sealed record ReportResourceIssueRequest(bool Broken, string? Note);
 public sealed record CoordinationTaskRequest(string? TaskName, string? Department, DateTime Deadline, bool PhotoRequired, string? Note);
 
 // Day-of, feedback, resources and admin catalog configuration.
@@ -25,6 +28,7 @@ public static class OperationsEndpoints
         MapBeoAndDayOf(api);
         MapProofPhotos(api);
         MapResources(api);
+        MapResourceCatalog(api);
         MapConfiguration(api);
         return api;
     }
@@ -96,6 +100,12 @@ public static class OperationsEndpoints
             var start = from ?? DateOnly.FromDateTime(DateTime.Today);
             return Results.Ok(await repo.GetCalendarAsync(UserId(user), start, to ?? start.AddDays(6), hallId, type, ct));
         });
+        // The shared resource catalog for the allocation picker (Manager).
+        manager.MapGet("/resources", async (IResourceRepository repo, CancellationToken ct) => Results.Ok(await repo.GetResourcesAsync(ct)));
+        // The event's active allocations: the allocation dialog's "already allocated" panel and the event's Tài nguyên tab.
+        // The /api/wpsm/projects/{code}/... filter checks GBR-12 before this handler.
+        manager.MapGet("/projects/{id}/resource-allocations", async (string id, IResourceRepository repo, ClaimsPrincipal user, CancellationToken ct) =>
+            OkOrNotFound(await repo.GetEventAllocationsAsync(UserId(user), id, ct)));
         manager.MapPost("/resource-allocations", async (AllocationRequest request, AllocateResource useCase, ClaimsPrincipal user, CancellationToken ct) =>
             AllocationResult(await useCase.HandleAsync(UserId(user), ToCommand(request), ct)));
         manager.MapPut("/resource-allocations/{allocationId:int}", async (int allocationId, AllocationRequest request, UpdateResourceAllocation useCase, ClaimsPrincipal user, CancellationToken ct) =>
@@ -106,16 +116,42 @@ public static class OperationsEndpoints
             OkOrNotFound(await repo.GetConflictAsync(UserId(user), allocationId, ct)));
         manager.MapPost("/resource-allocations/exception-requests", async (AllocationRequest request, RequestResourceException useCase, ClaimsPrincipal user, CancellationToken ct) =>
             OkOrNotFound(await useCase.HandleAsync(UserId(user), ToCommand(request), request.Note, ct)));
+        // Reports or clears equipment broken during an event (RESOURCE-STATUS); only moves between Active and Maintenance, never Retired.
+        manager.MapPost("/resources/{resourceId:int}/report-issue", async (int resourceId, ReportResourceIssueRequest request, ReportResourceIssue useCase, CancellationToken ct) =>
+            OkOrNotFound(await useCase.HandleAsync(resourceId, request.Broken, request.Note, ct)));
+    }
+
+    private static void MapResourceCatalog(RouteGroupBuilder api)
+    {
+        // Admin screen "Quản lý tài nguyên" (RESOURCE-STATUS, outside the SRS): CRUD of the shared equipment pool.
+        // The Admin edits it, the Accountant only reads it (same pattern as Policies/Suppliers/Service Categories).
+        var adminRead = api.MapGroup("/admin").RequireAuthorization(policy => policy.RequireRole("Admin", "Accountant"));
+        adminRead.MapGet("/resources", async (IResourceCatalogStore store, CancellationToken ct) =>
+            Results.Ok((await store.GetAllAsync(ct)).Select(x => new ResourceView(x.ResourceId, x.Name, x.Type, x.TotalQuantity, x.Status, x.StatusNote))));
+
+        var admin = api.MapGroup("/admin").RequireAuthorization(policy => policy.RequireRole("Admin"));
+        admin.MapPost("/resources", async (ResourceRequest request, AddResource useCase, CancellationToken ct) =>
+        {
+            var created = await useCase.HandleAsync(new ResourceCommand(request.Name ?? "", request.Type ?? "", request.TotalQuantity), ct);
+            return Results.Created($"/api/wpsm/admin/resources/{created.ResourceId}", created);
+        });
+        admin.MapPut("/resources/{resourceId:int}", async (int resourceId, ResourceRequest request, UpdateResource useCase, CancellationToken ct) =>
+            OkOrNotFound(await useCase.HandleAsync(resourceId, new ResourceCommand(request.Name ?? "", request.Type ?? "", request.TotalQuantity), ct)));
+        admin.MapPost("/resources/{resourceId:int}/status", async (int resourceId, ResourceStatusRequest request, SetResourceStatus useCase, CancellationToken ct) =>
+            OkOrNotFound(await useCase.HandleAsync(resourceId, request.Status, request.Note, ct)));
     }
 
     private static void MapConfiguration(RouteGroupBuilder api)
     {
         var admin = api.MapGroup("").RequireAuthorization(policy => policy.RequireRole("Admin"));
         admin.MapPut("/catalog/{itemId:int}", async (int itemId, CatalogItemRequest request, UpdateCatalogItem useCase, ClaimsPrincipal user, CancellationToken ct) =>
-            OkOrNotFound(await useCase.HandleAsync(itemId, new CatalogItemCommand(request.Name, request.Category, request.Unit, request.BasePrice, request.Active, request.RequiresSupplier), UserId(user), ct)));
+            OkOrNotFound(await useCase.HandleAsync(itemId, new CatalogItemCommand(request.Name, request.Category, request.Unit, request.BasePrice, request.Active, request.RequiresSupplier, request.SupplierId), UserId(user), ct)));
         admin.MapPost("/catalog/{itemId:int}/status", async (int itemId, CatalogStatusRequest request, SetCatalogItemStatus useCase, CancellationToken ct) =>
             OkOrNotFound(await useCase.HandleAsync(itemId, request.Active, ct)));
-        admin.MapGet("/price-frames/history/{itemId:int}", async (int itemId, IConfigurationAdminRepository repo, CancellationToken ct) =>
+
+        // The Admin edits the catalog; the Accountant only reads price history (same read-only rule as the packages list above).
+        var adminRead = api.MapGroup("").RequireAuthorization(policy => policy.RequireRole("Admin", "Accountant"));
+        adminRead.MapGet("/price-frames/history/{itemId:int}", async (int itemId, IConfigurationAdminRepository repo, CancellationToken ct) =>
             Results.Ok(await repo.GetPriceFrameHistoryAsync(itemId, ct)));
     }
 
@@ -127,7 +163,7 @@ public static class OperationsEndpoints
         _ => Results.Ok(result)
     };
 
-    private static AllocationCommand ToCommand(AllocationRequest x) => new(x.ResourceId, x.ProjectCode ?? "", x.StartTime, x.EndTime, x.Quantity);
+    private static AllocationCommand ToCommand(AllocationRequest x) => new(x.ResourceId, x.ProjectCode ?? "", x.Quantity);
 
     private static DayOfBoardView? WithUrls(DayOfBoardView? board, PhotoLinks links) => board is null ? null : board with
     {

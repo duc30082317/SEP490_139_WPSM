@@ -13,7 +13,7 @@ import {
 } from "@mui/material";
 import DownloadIcon from "@mui/icons-material/Download";
 import StatusChip from "../../../../components/StatusChip";
-import { dateVi, money } from "../../../../utils/format";
+import { dateVi, money, paymentMethodLabel } from "../../../../utils/format";
 
 export default function PaymentMilestonesTable({ milestones = [], onDownloadReceipt, downloadingType }) {
   return (
@@ -70,7 +70,7 @@ export default function PaymentMilestonesTable({ milestones = [], onDownloadRece
                     <TableCell>
                       <StatusChip kind="payment" status={m.status} />
                     </TableCell>
-                    <TableCell>{m.paymentMethod || "—"}</TableCell>
+                    <TableCell>{paymentMethodLabel(m.paymentMethod)}</TableCell>
                     <TableCell>{dateVi(m.paidDate)}</TableCell>
                     <TableCell align="center">
                       {m.receiptAvailable ? (
@@ -85,7 +85,7 @@ export default function PaymentMilestonesTable({ milestones = [], onDownloadRece
                         </Button>
                       ) : (
                         <Typography variant="caption" color="text.secondary">
-                          {m.status === "Paid" ? "Chưa tải lên" : "Chưa phát hành"}
+                          {m.status === "Paid" ? "Chưa tải lên" : m.status === "Due" ? "Chưa thu tiền" : "Chưa phát hành"}
                         </Typography>
                       )}
                     </TableCell>

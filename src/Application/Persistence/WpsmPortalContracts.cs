@@ -42,6 +42,8 @@ public sealed record WeddingProjectView(
     public decimal MinimumTotal { get; init; }
     public bool CanAdjust { get; init; }
     public bool CanAddAddon { get; init; }
+    /// <summary>A settlement request (draft/sent) is open: addons are frozen, so CanAddAddon is false until it is resolved.</summary>
+    public bool HasOpenSettlementRequest { get; init; }
     public decimal ConfirmedAddonTotal { get; init; }
     public IReadOnlyList<EventStageView> Stages { get; init; } = [];
     public string CustomerEmail { get; init; } = "";
@@ -58,6 +60,10 @@ public sealed record WeddingProjectView(
     public IReadOnlyList<ProjectModuleItem> Beos { get; init; } = [];
     public IReadOnlyList<ProjectModuleItem> Complaints { get; init; } = [];
     public IReadOnlyList<ProjectModuleItem> DayOfTasks { get; init; } = [];
+    /// <summary>Active allocations of the event (any status but Released) and those waiting for the Admin; feed the
+    /// event's Tài nguyên card/tab and the project list badge.</summary>
+    public int ResourceCount { get; init; }
+    public int PendingResourceCount { get; init; }
     public string CredentialEmailStatus { get; init; } = "ExistingAccount";
     /// <summary>The policy the event was signed with (EventTerms).</summary>
     public EventTermsView? Terms { get; init; }
@@ -85,7 +91,7 @@ public sealed record SpecificationLineView(
 /// <summary>RequiresSupplier: the event must carry a supplier evidence for this service (supplier tab, before settlement).</summary>
 /// <summary>A catalog service; MinPrice/MaxPrice is its price frame in force today (null when it has none).</summary>
 public sealed record CatalogItemView(string Id, string Name, string Category, string Unit, decimal BasePrice, bool Active, bool RequiresSupplier = false,
-    decimal? MinPrice = null, decimal? MaxPrice = null);
+    decimal? MinPrice = null, decimal? MaxPrice = null, int? SupplierId = null, string? SupplierName = null);
 public sealed record PriceFrameView(string Id, string ServiceName, string Variant, decimal MinPrice, decimal MaxPrice, string Currency, int CatalogItemId = 0,
     decimal? DefaultPrice = null);
 /// <summary>Event rules Admin can change (PolicyConfigs) plus the hotline shown to customers.</summary>
@@ -122,8 +128,8 @@ public sealed record CreatedProjectView(WeddingProjectView Project, string? Temp
 /// <summary>Stage 2 adjustment: the new service lines and the note explaining what the customer asked for (required).</summary>
 public sealed record SpecificationCommand(string Summary, int GuestCount, IReadOnlyList<SpecificationLineCommand>? Items = null, string? Note = null, string? NoteType = null);
 public sealed record SpecificationLineCommand(int CatalogItemId, string Description, int Quantity, decimal UnitPrice);
-/// <summary>RequiresSupplier null: keep the current value on edit, false on create.</summary>
-public sealed record CatalogItemCommand(string Name, string Category, string Unit, decimal BasePrice, bool Active, bool? RequiresSupplier = null);
+/// <summary>RequiresSupplier null: keep the current value on edit, false on create. SupplierId null: no linked supplier.</summary>
+public sealed record CatalogItemCommand(string Name, string Category, string Unit, decimal BasePrice, bool Active, bool? RequiresSupplier = null, int? SupplierId = null);
 public sealed record PriceFrameCommand(decimal MinPrice, decimal MaxPrice, DateOnly? EffectiveFrom = null);
 public sealed record PolicyCommand(decimal DepositRatio, decimal MaxDecreaseRatio, int BookingMinDays, int BookingMaxDays,
     int LockDays, int SupplierDeadlineDays, int SettlementDueDays, string? Hotline = null, DateOnly? EffectiveFrom = null, int? DepositTransferDays = null);
